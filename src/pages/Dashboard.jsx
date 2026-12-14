@@ -223,29 +223,36 @@ export default function Dashboard() {
 
   const allPayments = projects.flatMap((p) => (p.payments || []).map((pay) => ({ ...pay, project: p.name })));
   const allExpenses = projects.flatMap((p) => (p.expenses || []).map((exp) => ({ ...exp, project: p.name })));
+  const allBalances = projects
+    .map((p) => {
+      const f = finance(p);
+      return f.balance > 0 ? { project: p.name, balance: f.balance, value: f.value, received: f.received, clientName: p.clientName, _id: p._id } : null;
+    })
+    .filter(Boolean);
 
   // Modal content is derived from current state so it stays correct after a refresh.
   const modalProject = detailModal
     ? detailModal.all
-      ? { name: 'All Projects', payments: allPayments, expenses: allExpenses }
+      ? detailModal.type === 'balance'
+        ? { name: 'Balance Due', balances: allBalances }
+        : { name: 'All Projects', payments: allPayments, expenses: allExpenses }
       : projects.find((p) => idOf(p._id) === detailModal.projectId) || null
     : null;
   const isAll = !!detailModal?.all;
 
   function openAllDetails(type) {
-    // 'balance' uses same data as 'payments'
-    const modalType = type === 'balance' ? 'payments' : type;
-    setDetailModal({ type: modalType, all: true, projectId: '' });
+    setDetailModal({ type, all: true, projectId: '' });
   }
 
   function renderKpi(k) {
     const raw = k.key === 'projects' ? projects.length : sum[k.key];
     const unavailable = k.needsPaid && !hasPaidData;
     const isClickable = ['received', 'expenses', 'balance'].includes(k.key);
+    const modalType = k.key === 'received' ? 'payments' : k.key;
     return (
       <div
         key={k.key}
-        onClick={isClickable ? () => openAllDetails(k.key === 'received' ? 'payments' : 'expenses') : undefined}
+        onClick={isClickable ? () => openAllDetails(modalType) : undefined}
         className={`${card} relative flex flex-col gap-1 overflow-hidden p-4 transition hover:-translate-y-1 hover:shadow-lg hover:shadow-slate-900/10 ${isClickable ? 'cursor-pointer' : ''}`}
       >
         <span className={`absolute inset-y-0 left-0 w-1 ${k.bar}`} />
@@ -462,7 +469,7 @@ export default function Dashboard() {
           <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <h3 className="text-lg font-semibold text-[#062d4d]">
-                {detailModal.type === 'payments' ? 'Payments Received' : 'Expenses'} · {modalProject.name}
+                {detailModal.type === 'payments' ? 'Payments Received' : detailModal.type === 'balance' ? 'Balance Due' : 'Expenses'} · {modalProject.name}
               </h3>
               <button onClick={() => setDetailModal(null)} className="text-2xl leading-none text-slate-400 hover:text-slate-600">×</button>
             </div>
@@ -501,6 +508,43 @@ export default function Dashboard() {
                   </table>
                 ) : (
                   <p className="py-8 text-center text-slate-500">No payments recorded.</p>
+                )
+              ) : detailModal.type === 'balance' ? (
+                modalProject.balances?.length > 0 ? (
+                  <div>
+                    <p className="mb-3 text-sm text-slate-600">Projects with remaining balance due</p>
+                    <table className="w-full border-collapse text-sm">
+                      <thead>
+                        <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                          <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Project</th>
+                          <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Client</th>
+                          <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Project Value</th>
+                          <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Received</th>
+                          <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Balance Due</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {modalProject.balances.map((b, i) => (
+                          <tr key={i} className="border-b border-slate-100 cursor-pointer hover:bg-sky-50" onClick={() => setDetailModal({ type: 'payments', all: false, projectId: b._id })}>
+                            <td className="whitespace-nowrap px-3.5 py-3 font-medium">{b.project}</td>
+                            <td className="whitespace-nowrap px-3.5 py-3 text-slate-600">{b.clientName || '-'}</td>
+                            <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums">{inr(b.value)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">{inr(b.received)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums font-semibold text-amber-600">{inr(b.balance)}</td>
+                          </tr>
+                        ))}
+                        <tr className="bg-slate-50 font-semibold">
+                          <td colSpan="2" className="whitespace-nowrap px-3.5 py-3">Total</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums">{inr(modalProject.balances.reduce((s, b) => s + num(b.value), 0))}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">{inr(modalProject.balances.reduce((s, b) => s + num(b.received), 0))}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(modalProject.balances.reduce((s, b) => s + num(b.balance), 0))}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <p className="mt-3 text-xs text-slate-500">Click a project to view its payments.</p>
+                  </div>
+                ) : (
+                  <p className="py-8 text-center text-slate-500">No balance due.</p>
                 )
               ) : (
                 modalProject.expenses?.length > 0 ? (
