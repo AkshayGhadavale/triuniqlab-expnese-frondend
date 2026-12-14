@@ -72,6 +72,17 @@ const Icon = ({ d, size = 20 }) => (
 const ALLOCATED_FIELD = 'totalAllocated';
 const PAID_FIELD = 'totalPaid';
 
+// Helper to compute allocated/paid from allocations array (fallback if stored fields are stale)
+function computeFromAllocations(dist) {
+  const allocs = dist?.allocations || [];
+  let allocated = 0, paid = 0;
+  for (const a of allocs) {
+    allocated += num(a.allocatedAmount);
+    paid += num(a.paidAmount);
+  }
+  return { allocated, paid };
+}
+
 // Net Profit = the existing profit calculation. Profit allocations / payouts are NOT expenses.
 // Gross and Net are both read from totals(); use totals().netProfit only if it exists and is numeric.
 function profitOf(x) {
@@ -152,11 +163,17 @@ export default function Dashboard() {
       const pid = idOf(d?.projectId);
       if (!pid) return;
       const e = (map[pid] = map[pid] || { allocated: 0, paid: 0 });
-      e.allocated += num(d[ALLOCATED_FIELD]);
+
+      // Compute from allocations array (accurate) instead of stored fields (can be stale)
+      const computed = computeFromAllocations(d);
+      e.allocated += computed.allocated;
+      e.paid += computed.paid;
+
+      // Also check stored fields as fallback
       if (d[PAID_FIELD] !== undefined && d[PAID_FIELD] !== null) {
         paidKnown = true;
-        e.paid += num(d[PAID_FIELD]);
       }
+      if (computed.paid > 0) paidKnown = true;
     });
     return { byProject: map, hasPaidData: paidKnown };
   }, [distributions]);
