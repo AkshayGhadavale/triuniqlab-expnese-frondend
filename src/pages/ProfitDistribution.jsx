@@ -146,6 +146,13 @@ export default function ProfitDistribution() {
   const totalPaid = data?.distributions?.reduce((sum, d) => sum + d.totalPaid, 0) || 0;
   const totalPending = data?.distributions?.reduce((sum, d) => sum + d.totalPending, 0) || 0;
 
+  // Unique members who have received allocations across all distributions
+  const allAllocatedMembers = new Set();
+  data?.distributions?.forEach(d => {
+    d.allocations?.forEach(a => allAllocatedMembers.add(a.userId));
+  });
+  const totalMembersPaid = allAllocatedMembers.size;
+
   // Current allocation total
   const currentAllocTotal = allocations.reduce((sum, a) => sum + (Number(a.allocatedAmount) || 0), 0);
   const remainingAvailable = availableProfit - currentAllocTotal;
@@ -560,72 +567,84 @@ export default function ProfitDistribution() {
               </p>
             )}
 
-            {/* Allocation Details for Latest Distribution */}
-            {distributions.length > 0 && distributions[0].allocations.length > 0 && (
+            {/* Allocation Details - All Distributions */}
+            {distributions.length > 0 && (
               <div className="mt-6">
-                <h4 className="mb-3 text-[13px] font-semibold text-slate-700">Latest Distribution Details</h4>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-sm">
-                    <thead>
-                      <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
-                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Member</th>
-                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Type</th>
-                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Value</th>
-                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Allocated</th>
-                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Paid</th>
-                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Pending</th>
-                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {distributions[0].allocations.map(a => (
-                        <tr key={a._id} className="border-b border-slate-100">
-                          <td className="whitespace-nowrap px-3.5 py-3">{a.userName || a.userEmail}</td>
-                          <td className="whitespace-nowrap px-3.5 py-3">
-                            <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${a.type === 'percentage' ? 'bg-blue-100 text-blue-700' : 'bg-green-100 text-green-700'}`}>
-                              {a.type === 'percentage' ? 'Percentage' : 'Fixed'}
-                            </span>
-                          </td>
-                          <td className="whitespace-nowrap px-3.5 py-3">
-                            {a.type === 'percentage' ? `${a.value}%` : inr(a.value)}
-                          </td>
-                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums">{inr(a.allocatedAmount)}</td>
-                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">
-                            {isAdmin ? (
-                              <input
-                                type="number"
-                                min={0}
-                                max={a.allocatedAmount}
-                                step={1}
-                                value={a.paidAmount}
-                                onChange={(e) => handlePaymentUpdate(distributions[0]._id, a._id, e.target.value)}
-                                className={`${inputCls} w-28 text-right`}
-                              />
-                            ) : (
-                              inr(a.paidAmount)
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(a.pendingAmount)}</td>
-                          <td className="whitespace-nowrap px-3.5 py-3">
-                            <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                              a.status === 'paid' ? 'bg-green-100 text-green-700' :
-                              a.status === 'partial' ? 'bg-amber-100 text-amber-700' :
-                              'bg-slate-100 text-slate-600'
-                            }`}>
-                              {a.status}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <h4 className="mb-3 text-[13px] font-semibold text-slate-700">All Distribution Details</h4>
+                {distributions.map((dist, distIndex) => (
+                  <div key={dist._id} className="mb-6">
+                    <div className="mb-2 flex items-center gap-2 text-sm">
+                      <span className="font-semibold text-slate-700">{dist.projectName || 'Distribution'}</span>
+                      <span className="text-slate-500">{fmtDate(dist.createdAt)}</span>
+                      <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-600">
+                        {dist.allocations.length} member{dist.allocations.length !== 1 ? 's' : ''}
+                      </span>
+                      <span className="ml-auto text-right tabular-nums text-[#08a7bb]">{inr(dist.totalAllocated)}</span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-sm">
+                        <thead>
+                          <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                            <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Member</th>
+                            <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Type</th>
+                            <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Value</th>
+                            <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Allocated</th>
+                            <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Paid</th>
+                            <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Pending</th>
+                            <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {dist.allocations.map(a => (
+                            <tr key={a._id} className="border-b border-slate-100">
+                              <td className="whitespace-nowrap px-3.5 py-3">{a.userName || a.userEmail}</td>
+                              <td className="whitespace-nowrap px-3.5 py-3">
+                                <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${a.type === 'percentage' ? 'bg-blue-100 text-blue-700' : 'bg-green-100 text-green-700'}`}>
+                                  {a.type === 'percentage' ? 'Percentage' : 'Fixed'}
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-3.5 py-3">
+                                {a.type === 'percentage' ? `${a.value}%` : inr(a.value)}
+                              </td>
+                              <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums">{inr(a.allocatedAmount)}</td>
+                              <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">
+                                {isAdmin ? (
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={a.allocatedAmount}
+                                    step={1}
+                                    value={a.paidAmount}
+                                    onChange={(e) => handlePaymentUpdate(dist._id, a._id, e.target.value)}
+                                    className={`${inputCls} w-28 text-right`}
+                                  />
+                                ) : (
+                                  inr(a.paidAmount)
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(a.pendingAmount)}</td>
+                              <td className="whitespace-nowrap px-3.5 py-3">
+                                <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                                  a.status === 'paid' ? 'bg-green-100 text-green-700' :
+                                  a.status === 'partial' ? 'bg-amber-100 text-amber-700' :
+                                  'bg-slate-100 text-slate-600'
+                                }`}>
+                                  {a.status}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </section>
 
           {/* Summary Cards */}
-          <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
             <div className={`${cardCls} relative overflow-hidden p-4`}>
               <span className="absolute inset-y-0 left-0 w-1 bg-[#08a7bb]" />
               <span className="text-xs uppercase tracking-wider text-slate-500">Project Profit</span>
@@ -645,6 +664,11 @@ export default function ProfitDistribution() {
               <span className="absolute inset-y-0 left-0 w-1 bg-amber-500" />
               <span className="text-xs uppercase tracking-wider text-slate-500">Total Pending</span>
               <b className="mt-0.5 block text-xl text-[#062d4d]">{inr(totalPending)}</b>
+            </div>
+            <div className={`${cardCls} relative overflow-hidden p-4`}>
+              <span className="absolute inset-y-0 left-0 w-1 bg-[#7a5cff]" />
+              <span className="text-xs uppercase tracking-wider text-slate-500">Members Paid</span>
+              <b className="mt-0.5 block text-xl text-[#062d4d]">{totalMembersPaid}</b>
             </div>
           </section>
         </>
