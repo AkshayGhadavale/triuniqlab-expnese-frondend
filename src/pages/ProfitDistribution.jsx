@@ -144,9 +144,14 @@ export default function ProfitDistribution() {
   const availableProfit = data?.profitInfo?.availableProfit || 0;
   const projectProfit = data?.profitInfo?.profit || 0;
   const alreadyAllocated = data?.profitInfo?.alreadyAllocated || 0;
-  const totalDistributed = data?.distributions?.reduce((sum, d) => sum + d.totalAllocated, 0) || 0;
-  const totalPaid = data?.distributions?.reduce((sum, d) => sum + d.totalPaid, 0) || 0;
-  const totalPending = data?.distributions?.reduce((sum, d) => sum + d.totalPending, 0) || 0;
+
+  // Calculate from allocations (not stored totals which can be stale)
+  const totalDistributed = data?.distributions?.reduce((sum, d) =>
+    sum + (d.allocations?.reduce((s, a) => s + (a.allocatedAmount || 0), 0) || 0), 0) || 0;
+  const totalPaid = data?.distributions?.reduce((sum, d) =>
+    sum + (d.allocations?.reduce((s, a) => s + (a.paidAmount || 0), 0) || 0), 0) || 0;
+  const totalPending = data?.distributions?.reduce((sum, d) =>
+    sum + (d.allocations?.reduce((s, a) => s + (a.pendingAmount || 0), 0) || 0), 0) || 0;
 
   // Unique members who have received allocations across all distributions
   const allAllocatedMembers = new Set();
@@ -154,6 +159,30 @@ export default function ProfitDistribution() {
     d.allocations?.forEach(a => allAllocatedMembers.add(a.userId));
   });
   const totalMembersPaid = allAllocatedMembers.size;
+
+  // Per-member totals across ALL distributions
+  const memberSummary = [];
+  const memberMap = new Map();
+  data?.distributions?.forEach(d => {
+    d.allocations?.forEach(a => {
+      const key = a.userId;
+      if (!memberMap.has(key)) {
+        memberMap.set(key, {
+          userId: a.userId,
+          userName: a.userName || a.userEmail || 'Unknown',
+          totalAllocated: 0,
+          totalPaid: 0,
+          totalPending: 0,
+        });
+      }
+      const m = memberMap.get(key);
+      m.totalAllocated += a.allocatedAmount || 0;
+      m.totalPaid += a.paidAmount || 0;
+      m.totalPending += a.pendingAmount || 0;
+    });
+  });
+  memberMap.forEach(v => memberSummary.push(v));
+  memberSummary.sort((a, b) => b.totalAllocated - a.totalAllocated);
 
   // Current allocation total
   const currentAllocTotal = allocations.reduce((sum, a) => sum + (Number(a.allocatedAmount) || 0), 0);
@@ -612,14 +641,14 @@ export default function ProfitDistribution() {
                       {canEdit && <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Actions</th>}
                     </tr>
                   </thead>
-                  <tbody>
-                    {distributions.map(d => (
-                      <>
-                        <tr key={d._id} className="border-b border-slate-100 hover:bg-slate-50 cursor-pointer" onClick={() => toggleDistributionDetail(d._id)}>
-                          <td className="whitespace-nowrap px-3.5 py-3">{fmtDate(d.createdAt)}</td>
-                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums font-medium">{inr(d.totalAllocated)}</td>
-                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">{inr(d.totalPaid)}</td>
-                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(d.totalPending)}</td>
+                    <tbody>
+                      {distributions.map(d => (
+                        <>
+                          <tr key={d._id} className="border-b border-slate-100 hover:bg-slate-50 cursor-pointer" onClick={() => toggleDistributionDetail(d._id)}>
+                            <td className="whitespace-nowrap px-3.5 py-3">{fmtDate(d.createdAt)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums font-medium">{inr(d.allocations?.reduce((s, a) => s + (a.allocatedAmount || 0), 0) || 0)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">{inr(d.allocations?.reduce((s, a) => s + (a.paidAmount || 0), 0) || 0)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(d.allocations?.reduce((s, a) => s + (a.pendingAmount || 0), 0) || 0)}</td>
                           <td className="whitespace-nowrap px-3.5 py-3">
                             <span className="inline-flex items-center gap-1">
                               <span>{d.allocations.length} member{d.allocations.length !== 1 ? 's' : ''}</span>
@@ -821,6 +850,52 @@ export default function ProfitDistribution() {
               <b className="mt-0.5 block text-xl text-[#062d4d]">{totalMembersPaid}</b>
             </div>
           </section>
+
+          {/* Per-Member Total Summary */}
+          {memberSummary.length > 0 && (
+            <section className={cardCls}>
+              <SectionTitle icon="users" title="Member-wise Total Summary" />
+              <p className="mb-3 text-sm text-slate-600">
+                Total each member has been allocated / paid / pending across <b>all distributions</b>
+              </p>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Member</th>
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Total Allocated</th>
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Total Paid</th>
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Total Pending</th>
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {memberSummary.map(m => (
+                      <tr key={m.userId} className="border-b border-slate-100">
+                        <td className="whitespace-nowrap px-3.5 py-3 font-medium">{m.userName}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums">{inr(m.totalAllocated)}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">{inr(m.totalPaid)}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(m.totalPending)}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3">
+                          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            m.totalPending === 0 ? 'bg-green-100 text-green-700' :
+                            m.totalPaid > 0 ? 'bg-amber-100 text-amber-700' :
+                            'bg-slate-100 text-slate-600'
+                          }`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${
+                              m.totalPending === 0 ? 'bg-green-500' :
+                              m.totalPaid > 0 ? 'bg-amber-500' : 'bg-slate-400'
+                            }`} />
+                            {m.totalPending === 0 ? 'Fully Paid' : m.totalPaid > 0 ? 'Partially Paid' : 'Pending'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </>
       )}
     </div>
