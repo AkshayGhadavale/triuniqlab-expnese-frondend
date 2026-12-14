@@ -83,25 +83,16 @@ function computeFromAllocations(dist) {
   return { allocated, paid };
 }
 
-// Net Profit = the existing profit calculation. Profit allocations / payouts are NOT expenses.
-// Gross and Net are both read from totals(); use totals().netProfit only if it exists and is numeric.
-function profitOf(x) {
-  const gross = num(x.profit);
-  const net = Number.isFinite(Number(x.netProfit)) && x.netProfit !== undefined && x.netProfit !== null ? Number(x.netProfit) : gross;
-  return { gross, net };
-}
-
 const KPI_ROW_1 = [
   { key: 'projects', label: 'Projects', bar: 'bg-[#062d4d]', chip: 'bg-slate-100 text-[#062d4d]', icon: 'M3 7h18M3 12h18M3 17h12' },
   { key: 'value', label: 'Total Value', money: true, bar: 'bg-[#08a7bb]', chip: 'bg-cyan-50 text-[#08a7bb]', icon: 'M12 3v18M16 7H10a3 3 0 000 6h4a3 3 0 010 6H8' },
   { key: 'received', label: 'Received', money: true, bar: 'bg-green-600', chip: 'bg-green-50 text-green-600', icon: 'M5 13l4 4L19 7' },
   { key: 'balance', label: 'Balance Due', money: true, bar: 'bg-amber-500', chip: 'bg-amber-50 text-amber-500', icon: 'M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
   { key: 'expenses', label: 'Expenses', money: true, bar: 'bg-red-500', chip: 'bg-red-50 text-red-500', icon: 'M5 12h14M13 6l6 6-6 6' },
-  { key: 'profit', label: 'Gross Profit', money: true, bar: 'bg-[#7a5cff]', chip: 'bg-violet-50 text-[#7a5cff]', icon: 'M3 17l6-6 4 4 8-8M15 7h6v6' },
+  { key: 'profit', label: 'Profit', money: true, bar: 'bg-[#7a5cff]', chip: 'bg-violet-50 text-[#7a5cff]', icon: 'M3 17l6-6 4 4 8-8M15 7h6v6' },
 ];
 
 const KPI_ROW_2 = [
-  { key: 'netProfit', label: 'Net Profit', money: true, bar: 'bg-green-700', chip: 'bg-green-50 text-green-700', icon: 'M3 17l6-6 4 4 8-8M15 7h6v6' },
   { key: 'allocated', label: 'Total Allocated', money: true, bar: 'bg-orange-500', chip: 'bg-orange-50 text-orange-500', icon: 'M12 5v14M19 12H5' },
   { key: 'paid', label: 'Total Paid', money: true, needsPaid: true, bar: 'bg-teal-600', chip: 'bg-teal-50 text-teal-600', icon: 'M5 13l4 4L19 7' },
   { key: 'pending', label: 'Pending Payout', money: true, needsPaid: true, bar: 'bg-amber-500', chip: 'bg-amber-50 text-amber-500', icon: 'M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
@@ -180,19 +171,17 @@ export default function Dashboard() {
 
   function finance(p) {
     const x = totals(p) || {};
-    const { gross, net } = profitOf(x);
     const dist = byProject[idOf(p._id)] || { allocated: 0, paid: 0 };
     return {
       value: num(x.value),
       received: num(x.received),
       balance: num(x.balance),
       expenses: num(x.expenses),
-      profit: gross,
-      netProfit: net,
+      profit: num(x.profit),
       allocated: dist.allocated,
       paid: dist.paid,
       pending: dist.allocated - dist.paid,
-      unallocated: gross - dist.allocated,
+      unallocated: num(x.profit) - dist.allocated,
     };
   }
 
@@ -228,7 +217,7 @@ export default function Dashboard() {
   }
 
   const collected = sum.value > 0 ? Math.min(100, Math.round((sum.received / sum.value) * 100)) : 0;
-  const netMargin = sum.value > 0 ? Math.round((sum.netProfit / sum.value) * 100) : 0;
+  const profitMargin = sum.value > 0 ? Math.round((sum.profit / sum.value) * 100) : 0;
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
@@ -244,13 +233,15 @@ export default function Dashboard() {
   const isAll = !!detailModal?.all;
 
   function openAllDetails(type) {
-    setDetailModal({ type, all: true, projectId: '' });
+    // 'balance' uses same data as 'payments'
+    const modalType = type === 'balance' ? 'payments' : type;
+    setDetailModal({ type: modalType, all: true, projectId: '' });
   }
 
   function renderKpi(k) {
     const raw = k.key === 'projects' ? projects.length : sum[k.key];
     const unavailable = k.needsPaid && !hasPaidData;
-    const isClickable = ['received', 'expenses'].includes(k.key);
+    const isClickable = ['received', 'expenses', 'balance'].includes(k.key);
     return (
       <div
         key={k.key}
@@ -322,14 +313,14 @@ export default function Dashboard() {
         </div>
         <div className={`${card} p-[18px]`}>
           <div className="mb-2.5 flex items-center justify-between">
-            <h3 className="text-[15px] font-semibold">Net profit margin</h3>
-            <b>{netMargin}%</b>
+            <h3 className="text-[15px] font-semibold">Profit margin</h3>
+            <b>{profitMargin}%</b>
           </div>
           <div className="mb-2 h-2.5 overflow-hidden rounded-full bg-slate-100">
-            <div className="h-full rounded-full bg-gradient-to-r from-green-700 to-green-500 transition-all duration-700" style={{ width: `${Math.max(0, Math.min(100, netMargin))}%` }} />
+            <div className="h-full rounded-full bg-gradient-to-r from-green-700 to-green-500 transition-all duration-700" style={{ width: `${Math.max(0, Math.min(100, profitMargin))}%` }} />
           </div>
           <p className="text-xs text-slate-500">
-            {inr(sum.netProfit)} net profit on {inr(sum.value)} value · {inr(sum.allocated)} allocated, {inr(sum.unallocated)} unallocated
+            {inr(sum.profit)} profit on {inr(sum.value)} value · {inr(sum.allocated)} allocated, {inr(sum.unallocated)} unallocated
           </p>
         </div>
       </section>
