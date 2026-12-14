@@ -1,0 +1,654 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { api, hasRole } from '../api.js';
+import { useRefreshTick } from '../refresh.jsx';
+import { inr, fmtDate, distributionTotals } from '../utils.js';
+import Icon from '../components/Icon.jsx';
+import Logo from '../components/Logo.jsx';
+
+const inputCls =
+  'block h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#08a7bb] focus:bg-white focus:ring-4 focus:ring-[#08a7bb]/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500';
+
+const cardCls = 'rounded-2xl border border-slate-300 bg-white p-5 shadow-md shadow-slate-900/5 sm:p-6';
+
+const btnBase =
+  'inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-[13px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-60';
+const btnPrimary = `${btnBase} bg-gradient-to-r from-[#08a7bb] to-[#7a5cff] text-white shadow-md shadow-[#7a5cff]/25 hover:-translate-y-px hover:shadow-lg`;
+const btnGhost = `${btnBase} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
+const btnDanger = `${btnBase} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`;
+const btnAdd = `${btnBase} border border-[#08a7bb]/40 bg-cyan-50 text-[#0b7f94] hover:bg-cyan-100`;
+
+const grid = 'grid gap-x-4 gap-y-4 sm:grid-cols-2 lg:grid-cols-4';
+
+function Field({ label, badge, children }) {
+  return (
+    <label className="block min-w-0 text-[13px] font-medium text-slate-600">
+      <span className="mb-1.5 flex h-5 items-center justify-between gap-2">
+        <span className="truncate">{label}</span>
+        {badge}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function SectionTitle({ icon, title, children }) {
+  return (
+    <div className="-mx-5 -mt-5 mb-6 flex min-h-[40px] flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-slate-200 border-l-4 border-l-[#08a7bb] bg-gradient-to-r from-slate-100 to-cyan-50 px-5 py-3.5 sm:-mx-6 sm:-mt-6 sm:px-6">
+      <h3 className="flex items-center gap-2.5 text-[15px] font-semibold text-[#062d4d]">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-[#0b7f94] shadow-sm ring-1 ring-slate-200">
+          <Icon name={icon} size={18} />
+        </span>
+        {title}
+      </h3>
+      {children}
+    </div>
+  );
+}
+
+function SubHeading({ children }) {
+  return (
+    <h4 className="mb-3 mt-7 flex items-center gap-3 text-[11px] font-bold uppercase tracking-[0.12em] text-[#0b7f94] first-of-type:mt-0 after:h-px after:flex-1 after:bg-slate-300">
+      {children}
+    </h4>
+  );
+}
+
+function RemoveButton({ onClick, label }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      className="col-span-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:hidden md:col-span-1 md:w-11"
+    >
+      <span className="text-lg leading-none">×</span>
+      <span className="text-xs font-semibold md:hidden">Remove</span>
+    </button>
+  );
+}
+
+const ALLOC_COLS = 'md:grid-cols-[150px_minmax(0,1fr)_140px_140px_44px]';
+
+function AllocHeader({ cols, bp, labels }) {
+  return (
+    <div className={`hidden gap-3 px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 ${bp === 'md' ? 'md:grid' : 'lg:grid'} ${cols}`}>
+      {labels.map((l, i) => <span key={i}>{l}</span>)}
+    </div>
+  );
+}
+
+function AllocCell({ label, bp, className = '', children }) {
+  return (
+    <div className={`min-w-0 ${className}`}>
+      <span className={`mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500 ${bp === 'md' ? 'md:hidden' : 'lg:hidden'}`}>
+        {label}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+const allocRowCls = 'grid grid-cols-2 items-end gap-3 rounded-xl border border-slate-300 bg-slate-100 p-3 [&_input]:bg-white [&_select]:bg-white';
+
+export default function ProfitDistribution() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [projects, setProjects] = useState([]);
+  const [selectedProjectId, setSelectedProjectId] = useState(searchParams.get('project') || '');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [data, setData] = useState(null);
+  const [allocations, setAllocations] = useState([]);
+  const [newMemberEmail, setNewMemberEmail] = useState('');
+  const isAdmin = hasRole('admin');
+  const canEdit = isAdmin;
+  const readOnly = !hasRole('member');
+
+  const tick = useRefreshTick();
+
+  // Sync URL param with state
+  useEffect(() => {
+    const projectParam = searchParams.get('project');
+    if (projectParam && projectParam !== selectedProjectId) {
+      setSelectedProjectId(projectParam);
+    }
+  }, [searchParams, selectedProjectId]);
+
+  // Load all projects
+  useEffect(() => {
+    api.listProjects().then((d) => {
+      setProjects(d);
+      setError('');
+    }).catch((e) => setError(e.message)).finally(() => setLoading(false));
+  }, [tick]);
+
+  // Load distribution data when project changes
+  useEffect(() => {
+    if (!selectedProjectId) {
+      setData(null);
+      setAllocations([]);
+      return;
+    }
+    setLoading(true);
+    api.listProfitDistributions(selectedProjectId).then((d) => {
+      setData(d);
+      setError('');
+    }).catch((e) => setError(e.message)).finally(() => setLoading(false));
+  }, [selectedProjectId, tick]);
+
+  // Compute available profit
+  const availableProfit = data?.profitInfo?.availableProfit || 0;
+  const projectProfit = data?.profitInfo?.profit || 0;
+  const alreadyAllocated = data?.profitInfo?.alreadyAllocated || 0;
+  const totalDistributed = data?.distributions?.reduce((sum, d) => sum + d.totalAllocated, 0) || 0;
+  const totalPaid = data?.distributions?.reduce((sum, d) => sum + d.totalPaid, 0) || 0;
+  const totalPending = data?.distributions?.reduce((sum, d) => sum + d.totalPending, 0) || 0;
+
+  // Current allocation total
+  const currentAllocTotal = allocations.reduce((sum, a) => sum + (Number(a.allocatedAmount) || 0), 0);
+  const remainingAvailable = availableProfit - currentAllocTotal;
+
+  const selectedProject = projects.find(p => p._id === selectedProjectId);
+
+  async function handleAddMember() {
+    if (!newMemberEmail.trim()) return;
+    try {
+      setError('');
+      // Find user by email
+      const users = await api.listUsers();
+      const user = users.find(u => u.email.toLowerCase() === newMemberEmail.trim().toLowerCase());
+      if (!user) throw new Error('User not found with that email');
+      await api.addProjectMember(selectedProjectId, user.id);
+      setNewMemberEmail('');
+      // Refresh
+      const d = await api.listProfitDistributions(selectedProjectId);
+      setData(d);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function handleRemoveMember(userId) {
+    if (!window.confirm('Remove this member from the project?')) return;
+    try {
+      setError('');
+      await api.removeProjectMember(selectedProjectId, userId);
+      const d = await api.listProfitDistributions(selectedProjectId);
+      setData(d);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  function addAllocation() {
+    const members = data?.members || [];
+    if (members.length === 0) {
+      setError('Add members to the project first');
+      return;
+    }
+    setAllocations(prev => [...prev, {
+      _id: `temp-${Date.now()}`,
+      userId: members[0].userId,
+      userName: members[0].name,
+      userEmail: members[0].email,
+      type: 'fixed',
+      value: 0,
+      allocatedAmount: 0,
+      paidAmount: 0,
+      pendingAmount: 0,
+      status: 'pending',
+      notes: '',
+    }]);
+  }
+
+  function updateAllocation(index, key, value) {
+    setAllocations(prev => prev.map((a, i) => {
+      if (i !== index) return a;
+      let allocatedAmount = a.allocatedAmount;
+      if (key === 'value' || key === 'userId') {
+        const val = key === 'value' ? Number(value) : a.value;
+        allocatedAmount = val;
+        return { ...a, [key]: value, allocatedAmount, pendingAmount: allocatedAmount - a.paidAmount };
+      }
+      return { ...a, [key]: value };
+    }));
+  }
+
+  function removeAllocation(index) {
+    setAllocations(prev => prev.filter((_, i) => i !== index));
+  }
+
+  function getMemberName(userId) {
+    const member = (data?.members || []).find(m => m.userId === userId);
+    return member?.name || member?.email || 'Unknown';
+  }
+
+  async function handleSave() {
+    if (allocations.length === 0) {
+      setError('Add at least one allocation');
+      return;
+    }
+    // Validate all allocations have userId and value
+    for (const a of allocations) {
+      if (!a.userId) { setError('Select a member for each allocation'); return; }
+      if (!a.value || Number(a.value) <= 0) { setError('Enter a valid value for each allocation'); return; }
+    }
+    if (currentAllocTotal > availableProfit) {
+      setError(`Total allocated (${inr(currentAllocTotal)}) exceeds available profit (${inr(availableProfit)})`);
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    try {
+      const body = {
+        projectId: selectedProjectId,
+        allocations: allocations.map(a => ({
+          userId: a.userId,
+          type: a.type,
+          value: Number(a.value),
+          notes: a.notes || '',
+        })),
+      };
+      await api.createProfitDistribution(body);
+      // Refresh
+      const d = await api.listProfitDistributions(selectedProjectId);
+      setData(d);
+      setAllocations([]);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handlePaymentUpdate(distId, allocId, paidAmount) {
+    try {
+      setError('');
+      const dist = data?.distributions?.find(d => d._id === distId);
+      if (!dist) return;
+      const alloc = dist.allocations.find(a => a._id === allocId);
+      if (!alloc) return;
+      const newPaid = Math.max(0, Number(paidAmount) || 0);
+      if (newPaid > alloc.allocatedAmount) {
+        setError('Paid amount cannot exceed allocated amount');
+        return;
+      }
+      await api.updateProfitDistribution(distId, {
+        allocations: [{ _id: allocId, paidAmount: newPaid }],
+      });
+      const d = await api.listProfitDistributions(selectedProjectId);
+      setData(d);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  function handleEditDistribution(dist) {
+    // Pre-fill the allocation form with existing distribution data
+    setAllocations(dist.allocations.map(a => ({
+      _id: a._id,
+      userId: a.userId,
+      userName: a.userName,
+      userEmail: a.userEmail,
+      type: 'fixed',
+      value: a.value,
+      allocatedAmount: a.allocatedAmount,
+      paidAmount: a.paidAmount,
+      pendingAmount: a.pendingAmount,
+      status: a.status,
+      notes: a.notes || '',
+    })));
+    // Scroll to form
+    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+  }
+
+  async function handleDeleteDistribution(distId) {
+    if (!window.confirm('Delete this distribution? This cannot be undone.')) return;
+    try {
+      setError('');
+      await api.deleteProfitDistribution(distId);
+      const d = await api.listProfitDistributions(selectedProjectId);
+      setData(d);
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  if (loading) return <p className="text-slate-500">Loading...</p>;
+
+  const members = data?.members || [];
+  const distributions = data?.distributions || [];
+
+  return (
+    <div className="flex flex-col gap-6 text-slate-800">
+      {/* Page header */}
+      <div className="relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-[18px] bg-gradient-to-br from-[#062d4d] via-[#0a4a73] to-[#0b7f94] px-5 py-5 text-white shadow-lg shadow-[#062d4d]/20 sm:px-7">
+        <div className="pointer-events-none absolute -right-12 -top-16 h-52 w-52 rounded-full bg-[#7a5cff]/40 blur-3xl" />
+        <div className="relative min-w-0">
+          <span className="text-xs uppercase tracking-[0.12em] opacity-70">Profit Distribution</span>
+          <h2 className="mt-0.5 truncate text-xl font-bold sm:text-2xl">Distribute Project Profits</h2>
+        </div>
+        <div className="relative flex flex-wrap items-center gap-2.5">
+          <button type="button" className={`${btnBase} border border-white/30 bg-white/10 text-white hover:bg-white/20`} onClick={() => navigate('/')}>
+            Back
+          </button>
+        </div>
+      </div>
+
+      {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+
+      {/* Project Selector */}
+      <section className={cardCls}>
+        <SectionTitle icon="folder" title="Select Project" />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Project *">
+            <select
+              className={inputCls}
+              value={selectedProjectId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedProjectId(val);
+                const newParams = new URLSearchParams(searchParams);
+                if (val) newParams.set('project', val);
+                else newParams.delete('project');
+                setSearchParams(newParams, { replace: true });
+              }}
+              disabled={readOnly}
+            >
+              <option value="">Select a project</option>
+              {projects.map(p => <option key={p._id} value={p._id}>{p.name}</option>)}
+            </select>
+          </Field>
+          {selectedProjectId && (
+            <>
+              <Field label="Project Profit" badge={<span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none bg-green-100 text-green-700">{inr(projectProfit)}</span>}>
+                <input className={inputCls} type="text" value={inr(projectProfit)} readOnly />
+              </Field>
+              <Field label="Already Distributed" badge={<span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none bg-amber-100 text-amber-700">{inr(alreadyAllocated)}</span>}>
+                <input className={inputCls} type="text" value={inr(alreadyAllocated)} readOnly />
+              </Field>
+              <Field label="Available for Distribution" badge={<span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none bg-[#08a7bb] text-white">{inr(availableProfit)}</span>}>
+                <input className={inputCls} type="text" value={inr(availableProfit)} readOnly />
+              </Field>
+            </>
+          )}
+        </div>
+      </section>
+
+      {selectedProjectId && (
+        <>
+          {/* Project Members */}
+          <section className={cardCls}>
+            <SectionTitle icon="users" title="Project Members">
+              {canEdit && (
+                <div className="flex items-center gap-2">
+                  <input
+                    className={`${inputCls} flex-1 max-w-xs`}
+                    type="email"
+                    placeholder="Member email"
+                    value={newMemberEmail}
+                    onChange={(e) => setNewMemberEmail(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleAddMember()}
+                  />
+                  <button type="button" className={btnAdd} onClick={handleAddMember} disabled={!newMemberEmail.trim()}>
+                    + Add Member
+                  </button>
+                </div>
+              )}
+            </SectionTitle>
+            {members.length > 0 ? (
+              <ul className="grid gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+                {members.map((m, i) => (
+                  <li key={i} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#08a7bb] to-[#7a5cff] text-sm font-bold text-white">
+                        {(m.name || m.email || '?').trim().charAt(0).toUpperCase()}
+                      </span>
+                      <div className="min-w-0">
+                        <b className="block truncate text-sm">{m.name || '-'}</b>
+                        <div className="truncate text-xs text-slate-500">{m.email}</div>
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMember(m.userId)}
+                        className="shrink-0 rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 p-1.5"
+                        aria-label="Remove member"
+                      >
+                        <Icon name="repeat" size={16} />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-sm text-slate-400">
+                No members added yet. {canEdit ? 'Add members by email above.' : 'Contact an admin to add members.'}
+              </p>
+            )}
+          </section>
+
+          {/* New Distribution Form */}
+          {canEdit && availableProfit > 0 && members.length > 0 && (
+            <section className={cardCls}>
+              <SectionTitle icon="cash" title="Create New Distribution" />
+              <p className="mb-4 text-sm text-slate-600">
+                Available profit: <b className="text-[#08a7bb]">{inr(availableProfit)}</b>
+                {currentAllocTotal > 0 && (
+                  <> · This distribution: <b className="text-[#7a5cff]">{inr(currentAllocTotal)}</b> · Remaining: <b className="text-amber-600">{inr(remainingAvailable)}</b></>
+                )}
+              </p>
+
+              {allocations.length > 0 && (
+                <AllocHeader bp="md" cols={ALLOC_COLS} labels={['Member', 'Amount (₹)', 'Allocated (₹)', 'Notes', '']} />
+              )}
+              <div className="flex flex-col gap-3">
+                {allocations.map((a, i) => (
+                  <div key={a._id} className={`${allocRowCls} md:items-center ${ALLOC_COLS}`}>
+                    <AllocCell bp="md" label="Member">
+                      <select
+                        className={inputCls}
+                        value={a.userId}
+                        onChange={(e) => updateAllocation(i, 'userId', e.target.value)}
+                      >
+                        {members.map(m => <option key={m.userId} value={m.userId}>{m.name || m.email}</option>)}
+                      </select>
+                    </AllocCell>
+                    <AllocCell bp="md" label="Amount (₹)">
+                      <input
+                        className={inputCls}
+                        type="number"
+                        min={1}
+                        max={availableProfit}
+                        step={1}
+                        placeholder="e.g. 50000"
+                        value={a.value}
+                        onChange={(e) => updateAllocation(i, 'value', e.target.value)}
+                      />
+                    </AllocCell>
+                    <AllocCell bp="md" label="Allocated (₹)">
+                      <input className={inputCls} type="text" value={inr(a.allocatedAmount)} readOnly />
+                    </AllocCell>
+                    <AllocCell bp="md" label="Notes">
+                      <input
+                        className={inputCls}
+                        placeholder="Notes"
+                        value={a.notes}
+                        onChange={(e) => updateAllocation(i, 'notes', e.target.value)}
+                      />
+                    </AllocCell>
+                    <RemoveButton label="Remove allocation" onClick={() => removeAllocation(i)} />
+                  </div>
+                ))}
+                {allocations.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-sm text-slate-400">
+                    No allocations yet. Click "+ Add allocation" to start.
+                  </p>
+                )}
+              </div>
+              <div className="mt-4 flex items-center justify-between">
+                <button type="button" className={btnAdd} onClick={addAllocation}>
+                  + Add allocation
+                </button>
+                <button className={btnPrimary} disabled={saving || allocations.length === 0 || currentAllocTotal > availableProfit} onClick={handleSave}>
+                  {saving ? 'Saving...' : 'Save Distribution'}
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* Distribution History */}
+          <section className={cardCls}>
+            <SectionTitle icon="history" title="Distribution History" />
+            {distributions.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Date</th>
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Total Allocated</th>
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Paid</th>
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Pending</th>
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Members</th>
+                      <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Notes</th>
+                      {canEdit && <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {distributions.map(d => (
+                      <tr key={d._id} className="border-b border-slate-100">
+                        <td className="whitespace-nowrap px-3.5 py-3">{fmtDate(d.createdAt)}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums">{inr(d.totalAllocated)}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">{inr(d.totalPaid)}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(d.totalPending)}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3">{d.allocations.length}</td>
+                        <td className="whitespace-nowrap px-3.5 py-3 text-slate-500">{d.notes || '-'}</td>
+                        {canEdit && (
+                          <td className="whitespace-nowrap px-3.5 py-3">
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleEditDistribution(d)}
+                                className="text-blue-600 hover:underline text-sm"
+                                title="Edit distribution"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteDistribution(d._id)}
+                                className="text-red-600 hover:underline text-sm"
+                                title="Delete distribution"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-sm text-slate-400">
+                No distributions recorded yet.
+              </p>
+            )}
+
+            {/* Allocation Details for Latest Distribution */}
+            {distributions.length > 0 && distributions[0].allocations.length > 0 && (
+              <div className="mt-6">
+                <h4 className="mb-3 text-[13px] font-semibold text-slate-700">Latest Distribution Details</h4>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
+                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Member</th>
+                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Type</th>
+                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Value</th>
+                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Allocated</th>
+                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Paid</th>
+                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3 text-right">Pending</th>
+                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {distributions[0].allocations.map(a => (
+                        <tr key={a._id} className="border-b border-slate-100">
+                          <td className="whitespace-nowrap px-3.5 py-3">{a.userName || a.userEmail}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3">
+                            <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${a.type === 'percentage' ? 'bg-blue-100 text-blue-700' : 'bg-green-100 text-green-700'}`}>
+                              {a.type === 'percentage' ? 'Percentage' : 'Fixed'}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3">
+                            {a.type === 'percentage' ? `${a.value}%` : inr(a.value)}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums">{inr(a.allocatedAmount)}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">
+                            {isAdmin ? (
+                              <input
+                                type="number"
+                                min={0}
+                                max={a.allocatedAmount}
+                                step={1}
+                                value={a.paidAmount}
+                                onChange={(e) => handlePaymentUpdate(distributions[0]._id, a._id, e.target.value)}
+                                className={`${inputCls} w-28 text-right`}
+                              />
+                            ) : (
+                              inr(a.paidAmount)
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(a.pendingAmount)}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3">
+                            <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                              a.status === 'paid' ? 'bg-green-100 text-green-700' :
+                              a.status === 'partial' ? 'bg-amber-100 text-amber-700' :
+                              'bg-slate-100 text-slate-600'
+                            }`}>
+                              {a.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Summary Cards */}
+          <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div className={`${cardCls} relative overflow-hidden p-4`}>
+              <span className="absolute inset-y-0 left-0 w-1 bg-[#08a7bb]" />
+              <span className="text-xs uppercase tracking-wider text-slate-500">Project Profit</span>
+              <b className="mt-0.5 block text-xl text-[#062d4d]">{inr(projectProfit)}</b>
+            </div>
+            <div className={`${cardCls} relative overflow-hidden p-4`}>
+              <span className="absolute inset-y-0 left-0 w-1 bg-amber-500" />
+              <span className="text-xs uppercase tracking-wider text-slate-500">Total Distributed</span>
+              <b className="mt-0.5 block text-xl text-[#062d4d]">{inr(totalDistributed)}</b>
+            </div>
+            <div className={`${cardCls} relative overflow-hidden p-4`}>
+              <span className="absolute inset-y-0 left-0 w-1 bg-green-600" />
+              <span className="text-xs uppercase tracking-wider text-slate-500">Total Paid</span>
+              <b className="mt-0.5 block text-xl text-[#062d4d]">{inr(totalPaid)}</b>
+            </div>
+            <div className={`${cardCls} relative overflow-hidden p-4`}>
+              <span className="absolute inset-y-0 left-0 w-1 bg-amber-500" />
+              <span className="text-xs uppercase tracking-wider text-slate-500">Total Pending</span>
+              <b className="mt-0.5 block text-xl text-[#062d4d]">{inr(totalPending)}</b>
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
