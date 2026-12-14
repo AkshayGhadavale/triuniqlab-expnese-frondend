@@ -101,6 +101,8 @@ export default function ProfitDistribution() {
   const [saving, setSaving] = useState(false);
   const [data, setData] = useState(null);
   const [allocations, setAllocations] = useState([]);
+  const [selectedMemberIds, setSelectedMemberIds] = useState([]);
+  const [expandedDistributions, setExpandedDistributions] = useState(new Set());
   const [newMemberEmail, setNewMemberEmail] = useState('');
   const isAdmin = hasRole('admin');
   const canEdit = isAdmin;
@@ -271,6 +273,48 @@ export default function ProfitDistribution() {
     }
   }
 
+  // Quick equal split - auto-create allocations for selected members
+  function handleEqualSplit() {
+    if (selectedMemberIds.length === 0) return;
+    const perMember = Math.floor(availableProfit / selectedMemberIds.length);
+    if (perMember <= 0) {
+      setError('Not enough profit to divide among selected members');
+      return;
+    }
+    const memberList = members.filter(m => selectedMemberIds.includes(m.userId));
+    const newAllocations = memberList.map((m, i) => ({
+      _id: `temp-${Date.now()}-${i}`,
+      userId: m.userId,
+      userName: m.name,
+      userEmail: m.email,
+      type: 'fixed',
+      value: perMember,
+      allocatedAmount: perMember,
+      paidAmount: 0,
+      pendingAmount: perMember,
+      status: 'pending',
+      notes: '',
+    }));
+    // Handle remainder - add to first member
+    const remainder = availableProfit - (perMember * selectedMemberIds.length);
+    if (remainder > 0 && newAllocations.length > 0) {
+      newAllocations[0].value += remainder;
+      newAllocations[0].allocatedAmount += remainder;
+      newAllocations[0].pendingAmount += remainder;
+    }
+    setAllocations(newAllocations);
+    setSelectedMemberIds([]); // Clear selection after split
+  }
+
+  function toggleDistributionDetail(distId) {
+    setExpandedDistributions(prev => {
+      const next = new Set(prev);
+      if (next.has(distId)) next.delete(distId);
+      else next.add(distId);
+      return next;
+    });
+  }
+
   async function handlePaymentUpdate(distId, allocId, paidAmount) {
     try {
       setError('');
@@ -408,29 +452,49 @@ export default function ProfitDistribution() {
             </SectionTitle>
             {members.length > 0 ? (
               <ul className="grid gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-                {members.map((m, i) => (
-                  <li key={i} className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#08a7bb] to-[#7a5cff] text-sm font-bold text-white">
-                        {(m.name || m.email || '?').trim().charAt(0).toUpperCase()}
-                      </span>
-                      <div className="min-w-0">
-                        <b className="block truncate text-sm">{m.name || '-'}</b>
-                        <div className="truncate text-xs text-slate-500">{m.email}</div>
+                {members.map((m, i) => {
+                  const isSelected = selectedMemberIds.includes(m.userId);
+                  return (
+                    <li key={i} className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition ${
+                      isSelected ? 'border-cyan-400 bg-cyan-50 ring-2 ring-cyan-200' : 'border-slate-200 bg-white'
+                    }`}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        {canEdit && (
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedMemberIds(prev => [...prev, m.userId]);
+                              } else {
+                                setSelectedMemberIds(prev => prev.filter(id => id !== m.userId));
+                              }
+                            }}
+                            className="h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 cursor-pointer"
+                            title="Select for equal split"
+                          />
+                        )}
+                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#08a7bb] to-[#7a5cff] text-sm font-bold text-white">
+                          {(m.name || m.email || '?').trim().charAt(0).toUpperCase()}
+                        </span>
+                        <div className="min-w-0">
+                          <b className="block truncate text-sm">{m.name || '-'}</b>
+                          <div className="truncate text-xs text-slate-500">{m.email}</div>
+                        </div>
                       </div>
-                    </div>
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveMember(m.userId)}
-                        className="shrink-0 rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 p-1.5"
-                        aria-label="Remove member"
-                      >
-                        <Icon name="repeat" size={16} />
-                      </button>
-                    )}
-                  </li>
-                ))}
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMember(m.userId)}
+                          className="shrink-0 rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 p-1.5"
+                          aria-label="Remove member"
+                        >
+                          <Icon name="repeat" size={16} />
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-sm text-slate-400">
@@ -439,10 +503,31 @@ export default function ProfitDistribution() {
             )}
           </section>
 
-          {/* New Distribution Form */}
+          {/* New Distribution Form - Simplified Equal Split */}
           {canEdit && availableProfit > 0 && members.length > 0 && (
             <section className={cardCls}>
               <SectionTitle icon="cash" title="Create New Distribution" />
+
+              {/* Quick Equal Split */}
+              <div className="mb-4 p-4 rounded-xl bg-gradient-to-r from-cyan-50 to-blue-50 border border-cyan-100">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-700">Quick Equal Split</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Select members below, then click to auto-divide {inr(availableProfit)} equally
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className={`${btnBase} bg-gradient-to-r from-cyan-600 to-blue-600 text-white hover:from-cyan-700 hover:to-blue-700`}
+                    onClick={handleEqualSplit}
+                    disabled={selectedMemberIds.length === 0}
+                  >
+                    Divide Equally Among {selectedMemberIds.length} Member{selectedMemberIds.length !== 1 ? 's' : ''}
+                  </button>
+                </div>
+              </div>
+
               <p className="mb-4 text-sm text-slate-600">
                 Available profit: <b className="text-[#08a7bb]">{inr(availableProfit)}</b>
                 {currentAllocTotal > 0 && (
@@ -450,6 +535,7 @@ export default function ProfitDistribution() {
                 )}
               </p>
 
+              {/* Member Selection + Allocation Rows */}
               {allocations.length > 0 && (
                 <AllocHeader bp="md" cols={ALLOC_COLS} labels={['Member', 'Amount (₹)', 'Allocated (₹)', 'Notes', '']} />
               )}
@@ -492,9 +578,10 @@ export default function ProfitDistribution() {
                   </div>
                 ))}
                 {allocations.length === 0 && (
-                  <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-sm text-slate-400">
-                    No allocations yet. Click "+ Add allocation" to start.
-                  </p>
+                  <div className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-sm text-slate-400">
+                    <p className="font-medium text-slate-600 mb-1">No allocations yet</p>
+                    <p className="text-xs">Use "Quick Equal Split" above or click "+ Add allocation" to start manually</p>
+                  </div>
                 )}
               </div>
               <div className="mt-4 flex items-center justify-between">
@@ -527,36 +614,99 @@ export default function ProfitDistribution() {
                   </thead>
                   <tbody>
                     {distributions.map(d => (
-                      <tr key={d._id} className="border-b border-slate-100">
-                        <td className="whitespace-nowrap px-3.5 py-3">{fmtDate(d.createdAt)}</td>
-                        <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums">{inr(d.totalAllocated)}</td>
-                        <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">{inr(d.totalPaid)}</td>
-                        <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(d.totalPending)}</td>
-                        <td className="whitespace-nowrap px-3.5 py-3">{d.allocations.length}</td>
-                        <td className="whitespace-nowrap px-3.5 py-3 text-slate-500">{d.notes || '-'}</td>
-                        {canEdit && (
+                      <>
+                        <tr key={d._id} className="border-b border-slate-100 hover:bg-slate-50 cursor-pointer" onClick={() => toggleDistributionDetail(d._id)}>
+                          <td className="whitespace-nowrap px-3.5 py-3">{fmtDate(d.createdAt)}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums font-medium">{inr(d.totalAllocated)}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">{inr(d.totalPaid)}</td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-amber-600">{inr(d.totalPending)}</td>
                           <td className="whitespace-nowrap px-3.5 py-3">
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleEditDistribution(d)}
-                                className="text-blue-600 hover:underline text-sm"
-                                title="Edit distribution"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteDistribution(d._id)}
-                                className="text-red-600 hover:underline text-sm"
-                                title="Delete distribution"
-                              >
-                                Delete
-                              </button>
-                            </div>
+                            <span className="inline-flex items-center gap-1">
+                              <span>{d.allocations.length} member{d.allocations.length !== 1 ? 's' : ''}</span>
+                              <Icon name={expandedDistributions.has(d._id) ? 'up' : 'down'} size={14} className="text-slate-400" />
+                            </span>
                           </td>
+                          <td className="whitespace-nowrap px-3.5 py-3 text-slate-500">{d.notes || '-'}</td>
+                          {canEdit && (
+                            <td className="whitespace-nowrap px-3.5 py-3">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); handleEditDistribution(d); }}
+                                  className="text-blue-600 hover:underline text-sm"
+                                  title="Edit distribution"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); handleDeleteDistribution(d._id); }}
+                                  className="text-red-600 hover:underline text-sm"
+                                  title="Delete distribution"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                        {expandedDistributions.has(d._id) && (
+                          <tr className="bg-slate-50/50">
+                            <td colSpan={canEdit ? 7 : 6} className="px-0 py-0">
+                              <div className="p-4 border-t border-slate-200">
+                                <div className="overflow-x-auto">
+                                  <table className="w-full border-collapse text-sm">
+                                    <thead>
+                                      <tr className="bg-white text-left text-[11px] uppercase tracking-wider text-slate-500">
+                                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-2">Member</th>
+                                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-2 text-right">Allocated</th>
+                                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-2 text-right">Paid</th>
+                                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-2 text-right">Pending</th>
+                                        <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-2">Status</th>
+                                        {canEdit && <th className="whitespace-nowrap border-b border-slate-200 px-3.5 py-2">Update Payment</th>}
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {d.allocations.map(a => (
+                                        <tr key={a._id} className="border-b border-slate-100">
+                                          <td className="whitespace-nowrap px-3.5 py-2">{a.userName || a.userEmail}</td>
+                                          <td className="whitespace-nowrap px-3.5 py-2 text-right tabular-nums">{inr(a.allocatedAmount)}</td>
+                                          <td className="whitespace-nowrap px-3.5 py-2 text-right tabular-nums text-green-700">{inr(a.paidAmount)}</td>
+                                          <td className="whitespace-nowrap px-3.5 py-2 text-right tabular-nums text-amber-600">{inr(a.pendingAmount)}</td>
+                                          <td className="whitespace-nowrap px-3.5 py-2">
+                                            <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                                              a.status === 'paid' ? 'bg-green-100 text-green-700' :
+                                              a.status === 'partial' ? 'bg-amber-100 text-amber-700' :
+                                              'bg-slate-100 text-slate-600'
+                                            }`}>
+                                              <span className={`h-1.5 w-1.5 rounded-full ${a.status === 'paid' ? 'bg-green-500' : a.status === 'partial' ? 'bg-amber-500' : 'bg-slate-400'}`} />
+                                              {a.status.charAt(0).toUpperCase() + a.status.slice(1)}
+                                            </span>
+                                          </td>
+                                          {canEdit && (
+                                            <td className="whitespace-nowrap px-3.5 py-2">
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                max={a.allocatedAmount}
+                                                step={1}
+                                                value={a.paidAmount}
+                                                onChange={(e) => handlePaymentUpdate(d._id, a._id, e.target.value)}
+                                                className={`${inputCls} w-28 text-right`}
+                                                placeholder="Paid amt"
+                                              />
+                                            </td>
+                                          )}
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </tr>
+                      </>
                     ))}
                   </tbody>
                 </table>
