@@ -153,7 +153,7 @@ function Users() {
             <input className={inputCls} type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </label>
           <label className="block text-[13px] font-medium text-slate-600"><span className="mb-1.5 block">Password * (min 8)</span>
-            <input className={inputCls} type="text" minLength={8} required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            <input className={inputCls} type="password" autoComplete="new-password" minLength={8} required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </label>
           <label className="block text-[13px] font-medium text-slate-600"><span className="mb-1.5 block">Role</span>
             <select className={inputCls} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>

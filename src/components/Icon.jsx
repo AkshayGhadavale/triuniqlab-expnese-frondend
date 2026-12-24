@@ -20,6 +20,9 @@ const PATHS = {
   sheet: ['M14 3H6a1 1 0 00-1 1v16a1 1 0 001 1h12a1 1 0 001-1V8l-5-5z', 'M14 3v5h5', 'M8 13h8', 'M8 17h8', 'M11 11v8'],
   upload: ['M12 16V4', 'M7 9l5-5 5 5', 'M4 20h16'],
   checkCircle: ['M12 3a9 9 0 100 18 9 9 0 000-18z', 'M8 12l3 3 5-6'],
+  up: ['M18 15l-6-6-6 6'],
+  down: ['M6 9l6 6 6-6'],
+  trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6', 'M10 11v6', 'M14 11v6'],
 };
 
 export default function Icon({ name, size = 18, className = '' }) {

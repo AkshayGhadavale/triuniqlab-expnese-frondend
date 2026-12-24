@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, hasRole } from '../api.js';
 import { useRefreshTick } from '../refresh.jsx';
-import { inr, fmtDate, distributionTotals } from '../utils.js';
+import { inr, fmtDate } from '../utils.js';
 import Icon from '../components/Icon.jsx';
-import Logo from '../components/Logo.jsx';
 
 const inputCls =
   'block h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[#08a7bb] focus:bg-white focus:ring-4 focus:ring-[#08a7bb]/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500';
@@ -101,6 +100,9 @@ export default function ProfitDistribution() {
   const [saving, setSaving] = useState(false);
   const [data, setData] = useState(null);
   const [allocations, setAllocations] = useState([]);
+  const [editingDist, setEditingDist] = useState(null);
+  const [paidDrafts, setPaidDrafts] = useState({});
+  const formRef = useRef(null);
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [expandedDistributions, setExpandedDistributions] = useState(new Set());
   const [newMemberEmail, setNewMemberEmail] = useState('');
@@ -142,6 +144,8 @@ export default function ProfitDistribution() {
 
   // Compute available profit
   const availableProfit = data?.profitInfo?.availableProfit || 0;
+  const overAllocated = data?.profitInfo?.overAllocated || 0;
+  const effectiveAvailable = editingDist ? availableProfit + (editingDist.totalAllocated || 0) : availableProfit;
   const projectProfit = data?.profitInfo?.profit || 0;
   const alreadyAllocated = data?.profitInfo?.alreadyAllocated || 0;
 
@@ -153,10 +157,12 @@ export default function ProfitDistribution() {
   const totalPending = data?.distributions?.reduce((sum, d) =>
     sum + (d.allocations?.reduce((s, a) => s + (a.pendingAmount || 0), 0) || 0), 0) || 0;
 
-  // Unique members who have received allocations across all distributions
+  // Unique members who have actually received at least one payout across all distributions
   const allAllocatedMembers = new Set();
   data?.distributions?.forEach(d => {
-    d.allocations?.forEach(a => allAllocatedMembers.add(a.userId));
+    d.allocations?.forEach(a => {
+      if ((a.paidAmount || 0) > 0) allAllocatedMembers.add(a.userId);
+    });
   });
   const totalMembersPaid = allAllocatedMembers.size;
 
@@ -186,7 +192,7 @@ export default function ProfitDistribution() {
 
   // Current allocation total
   const currentAllocTotal = allocations.reduce((sum, a) => sum + (Number(a.allocatedAmount) || 0), 0);
-  const remainingAvailable = availableProfit - currentAllocTotal;
+  const remainingAvailable = effectiveAvailable - currentAllocTotal;
 
   const selectedProject = projects.find(p => p._id === selectedProjectId);
 
@@ -244,11 +250,11 @@ export default function ProfitDistribution() {
   function updateAllocation(index, key, value) {
     setAllocations(prev => prev.map((a, i) => {
       if (i !== index) return a;
-      let allocatedAmount = a.allocatedAmount;
-      if (key === 'value' || key === 'userId') {
-        const val = key === 'value' ? Number(value) : a.value;
-        allocatedAmount = val;
-        return { ...a, [key]: value, allocatedAmount, pendingAmount: allocatedAmount - a.paidAmount };
+      if (key === 'value' || key === 'type') {
+        const type = key === 'type' ? value : a.type;
+        const val = key === 'value' ? Number(value) : Number(a.value);
+        const allocatedAmount = type === 'percentage' ? Math.round((effectiveAvailable * (val || 0)) / 100) : (val || 0);
+        return { ...a, [key]: value, allocatedAmount, pendingAmount: Math.max(0, allocatedAmount - (a.paidAmount || 0)) };
       }
       return { ...a, [key]: value };
     }));
@@ -273,28 +279,38 @@ export default function ProfitDistribution() {
       if (!a.userId) { setError('Select a member for each allocation'); return; }
       if (!a.value || Number(a.value) <= 0) { setError('Enter a valid value for each allocation'); return; }
     }
-    if (currentAllocTotal > availableProfit) {
-      setError(`Total allocated (${inr(currentAllocTotal)}) exceeds available profit (${inr(availableProfit)})`);
+    if (currentAllocTotal > effectiveAvailable) {
+      setError(`Total allocated (${inr(currentAllocTotal)}) exceeds available profit (${inr(effectiveAvailable)})`);
       return;
     }
 
     setSaving(true);
     setError('');
     try {
-      const body = {
-        projectId: selectedProjectId,
-        allocations: allocations.map(a => ({
-          userId: a.userId,
-          type: a.type,
-          value: Number(a.value),
-          notes: a.notes || '',
-        })),
-      };
-      await api.createProfitDistribution(body);
+      const mapped = allocations.map(a => ({
+        _id: a._id && !String(a._id).startsWith('temp-') ? a._id : undefined,
+        userId: a.userId,
+        type: a.type,
+        value: Number(a.value),
+        paidAmount: a.paidAmount || 0,
+        notes: a.notes || '',
+      }));
+      if (editingDist) {
+        await api.updateProfitDistribution(editingDist._id, {
+          allocations: mapped,
+          replaceAllocations: true,
+        });
+      } else {
+        await api.createProfitDistribution({
+          projectId: selectedProjectId,
+          allocations: mapped,
+        });
+      }
       // Refresh
       const d = await api.listProfitDistributions(selectedProjectId);
       setData(d);
       setAllocations([]);
+      setEditingDist(null);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -367,13 +383,13 @@ export default function ProfitDistribution() {
   }
 
   function handleEditDistribution(dist) {
-    // Pre-fill the allocation form with existing distribution data
+    setEditingDist({ _id: dist._id, totalAllocated: dist.totalAllocated || 0 });
     setAllocations(dist.allocations.map(a => ({
       _id: a._id,
       userId: a.userId,
       userName: a.userName,
       userEmail: a.userEmail,
-      type: 'fixed',
+      type: a.type || 'fixed',
       value: a.value,
       allocatedAmount: a.allocatedAmount,
       paidAmount: a.paidAmount,
@@ -381,8 +397,21 @@ export default function ProfitDistribution() {
       status: a.status,
       notes: a.notes || '',
     })));
-    // Scroll to form
-    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+    setTimeout(() => formRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
+  }
+
+  function commitPaidDraft(distId, alloc) {
+    const key = `${distId}:${alloc._id}`;
+    if (!(key in paidDrafts)) return;
+    const val = paidDrafts[key];
+    setPaidDrafts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    if (Number(val) !== Number(alloc.paidAmount)) {
+      handlePaymentUpdate(distId, alloc._id, val);
+    }
   }
 
   async function handleDeleteDistribution(distId) {
@@ -419,6 +448,11 @@ export default function ProfitDistribution() {
       </div>
 
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+      {overAllocated > 0 && (
+        <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Warning: Existing distributions exceed current project profit by <b>{inr(overAllocated)}</b> (due to updated payments or expenses).
+        </div>
+      )}
 
       {/* Project Selector */}
       <section className={cardCls}>
@@ -518,7 +552,7 @@ export default function ProfitDistribution() {
                           className="shrink-0 rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 p-1.5"
                           aria-label="Remove member"
                         >
-                          <Icon name="repeat" size={16} />
+                          <Icon name="trash" size={16} />
                         </button>
                       )}
                     </li>
@@ -532,10 +566,20 @@ export default function ProfitDistribution() {
             )}
           </section>
 
-          {/* New Distribution Form - Simplified Equal Split */}
-          {canEdit && availableProfit > 0 && members.length > 0 && (
-            <section className={cardCls}>
-              <SectionTitle icon="cash" title="Create New Distribution" />
+          {/* New / Edit Distribution Form */}
+          {canEdit && (availableProfit > 0 || editingDist) && members.length > 0 && (
+            <section ref={formRef} className={cardCls}>
+              <SectionTitle icon="cash" title={editingDist ? 'Edit Distribution' : 'Create New Distribution'}>
+                {editingDist && (
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => { setEditingDist(null); setAllocations([]); }}
+                  >
+                    Cancel edit
+                  </button>
+                )}
+              </SectionTitle>
 
               {/* Quick Equal Split */}
               <div className="mb-4 p-4 rounded-xl bg-gradient-to-r from-cyan-50 to-blue-50 border border-cyan-100">
@@ -558,7 +602,7 @@ export default function ProfitDistribution() {
               </div>
 
               <p className="mb-4 text-sm text-slate-600">
-                Available profit: <b className="text-[#08a7bb]">{inr(availableProfit)}</b>
+                Available profit: <b className="text-[#08a7bb]">{inr(effectiveAvailable)}</b>
                 {currentAllocTotal > 0 && (
                   <> · This distribution: <b className="text-[#7a5cff]">{inr(currentAllocTotal)}</b> · Remaining: <b className="text-amber-600">{inr(remainingAvailable)}</b></>
                 )}
@@ -585,7 +629,7 @@ export default function ProfitDistribution() {
                         className={inputCls}
                         type="number"
                         min={1}
-                        max={availableProfit}
+                        max={a.type === 'percentage' ? 100 : effectiveAvailable}
                         step={1}
                         placeholder="e.g. 50000"
                         value={a.value}
@@ -617,8 +661,8 @@ export default function ProfitDistribution() {
                 <button type="button" className={btnAdd} onClick={addAllocation}>
                   + Add allocation
                 </button>
-                <button className={btnPrimary} disabled={saving || allocations.length === 0 || currentAllocTotal > availableProfit} onClick={handleSave}>
-                  {saving ? 'Saving...' : 'Save Distribution'}
+                <button className={btnPrimary} disabled={saving || allocations.length === 0 || currentAllocTotal > effectiveAvailable} onClick={handleSave}>
+                  {saving ? 'Saving...' : editingDist ? 'Update Distribution' : 'Save Distribution'}
                 </button>
               </div>
             </section>
@@ -643,8 +687,8 @@ export default function ProfitDistribution() {
                   </thead>
                     <tbody>
                       {distributions.map(d => (
-                        <>
-                          <tr key={d._id} className="border-b border-slate-100 hover:bg-slate-50 cursor-pointer" onClick={() => toggleDistributionDetail(d._id)}>
+                        <React.Fragment key={d._id}>
+                          <tr className="border-b border-slate-100 hover:bg-slate-50 cursor-pointer" onClick={() => toggleDistributionDetail(d._id)}>
                             <td className="whitespace-nowrap px-3.5 py-3">{fmtDate(d.createdAt)}</td>
                             <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums font-medium">{inr(d.allocations?.reduce((s, a) => s + (a.allocatedAmount || 0), 0) || 0)}</td>
                             <td className="whitespace-nowrap px-3.5 py-3 text-right tabular-nums text-green-700">{inr(d.allocations?.reduce((s, a) => s + (a.paidAmount || 0), 0) || 0)}</td>
@@ -719,8 +763,10 @@ export default function ProfitDistribution() {
                                                 min={0}
                                                 max={a.allocatedAmount}
                                                 step={1}
-                                                value={a.paidAmount}
-                                                onChange={(e) => handlePaymentUpdate(d._id, a._id, e.target.value)}
+                                                value={paidDrafts[`${d._id}:${a._id}`] ?? a.paidAmount}
+                                                onChange={(e) => setPaidDrafts(prev => ({ ...prev, [`${d._id}:${a._id}`]: e.target.value }))}
+                                                onBlur={() => commitPaidDraft(d._id, a)}
+                                                onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
                                                 className={`${inputCls} w-28 text-right`}
                                                 placeholder="Paid amt"
                                               />
@@ -735,7 +781,7 @@ export default function ProfitDistribution() {
                             </td>
                           </tr>
                         )}
-                      </>
+                      </React.Fragment>
                     ))}
                   </tbody>
                 </table>
@@ -793,8 +839,10 @@ export default function ProfitDistribution() {
                                     min={0}
                                     max={a.allocatedAmount}
                                     step={1}
-                                    value={a.paidAmount}
-                                    onChange={(e) => handlePaymentUpdate(dist._id, a._id, e.target.value)}
+                                    value={paidDrafts[`${dist._id}:${a._id}`] ?? a.paidAmount}
+                                    onChange={(e) => setPaidDrafts(prev => ({ ...prev, [`${dist._id}:${a._id}`]: e.target.value }))}
+                                    onBlur={() => commitPaidDraft(dist._id, a)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
                                     className={`${inputCls} w-28 text-right`}
                                   />
                                 ) : (

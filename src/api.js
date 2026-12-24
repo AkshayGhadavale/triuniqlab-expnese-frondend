@@ -1,8 +1,5 @@
 // Empty = same site (local dev, or backend serving the app). On Netlify set VITE_API_URL to the backend address.
-const API_BASE = (
-  import.meta.env.VITE_API_URL ||
-  'https://latesttriuniqmangerbackend.onrender.com'
-).replace(/\/+$/, '');
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 const TOKEN_KEY = 'tul_token';
 const USER_KEY = 'tul_user';
 

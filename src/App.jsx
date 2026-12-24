@@ -98,19 +98,48 @@ function Protected({ children, min }) {
   return <Layout>{children}</Layout>;
 }
 
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="mx-auto my-12 max-w-md rounded-2xl border border-red-200 bg-white p-6 text-center shadow-sm">
+          <h2 className="text-lg font-bold text-[#062d4d]">Something went wrong</h2>
+          <p className="mt-2 text-sm text-slate-600">{this.state.error.message || 'An unexpected error occurred.'}</p>
+          <button
+            className="mt-4 rounded-xl bg-[#062d4d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0a4a73]"
+            onClick={() => window.location.assign('/')}
+          >
+            Reload app
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route path="/" element={<Protected><Dashboard /></Protected>} />
-      <Route path="/projects/new" element={<Protected min="member"><ProjectForm /></Protected>} />
-      <Route path="/projects/:id" element={<Protected><ProjectForm /></Protected>} />
-      <Route path="/import" element={<Protected min="member"><ImportExcel /></Protected>} />
-      <Route path="/profit-distribution" element={<Protected min="member"><ProfitDistribution /></Protected>} />
-      <Route path="/activity" element={<Protected min="admin"><Activity /></Protected>} />
-      <Route path="/admin" element={<Protected min="admin"><Admin /></Protected>} />
-      <Route path="/account" element={<Protected><Account /></Protected>} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <ErrorBoundary>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/" element={<Protected><Dashboard /></Protected>} />
+        <Route path="/projects/new" element={<Protected min="member"><ProjectForm /></Protected>} />
+        <Route path="/projects/:id" element={<Protected><ProjectForm /></Protected>} />
+        <Route path="/import" element={<Protected min="member"><ImportExcel /></Protected>} />
+        <Route path="/profit-distribution" element={<Protected min="member"><ProfitDistribution /></Protected>} />
+        <Route path="/activity" element={<Protected min="admin"><Activity /></Protected>} />
+        <Route path="/admin" element={<Protected min="admin"><Admin /></Protected>} />
+        <Route path="/account" element={<Protected><Account /></Protected>} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </ErrorBoundary>
   );
 }

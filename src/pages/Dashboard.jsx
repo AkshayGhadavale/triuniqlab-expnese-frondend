@@ -4,7 +4,6 @@ import { api, hasRole } from '../api.js';
 import { useRefreshTick } from '../refresh.jsx';
 import { daysLeft, fmtDate, inr, STATUSES, totals } from '../utils.js';
 import Glyph from '../components/Icon.jsx';
-import Logo from '../components/Logo.jsx';
 
 /* ---------- small helpers ---------- */
 
@@ -122,10 +121,21 @@ export default function Dashboard() {
   }, [tick]);
 
   useEffect(() => {
+    if (!hasRole('member')) {
+      setDistributions([]);
+      return;
+    }
     api.getAllProfitDistributions()
       .then((d) => { setDistributions(toList(d)); setErrors((e) => ({ ...e, distributions: '' })); })
       .catch((e) => setErrors((p) => ({ ...p, distributions: 'Distributions: ' + e.message })));
   }, [tick]);
+
+  useEffect(() => {
+    if (!detailModal) return;
+    const onKey = (e) => { if (e.key === 'Escape') setDetailModal(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailModal]);
 
   const errorText = [errors.projects, errors.distributions].filter(Boolean).join(' | ');
 
@@ -172,16 +182,18 @@ export default function Dashboard() {
   function finance(p) {
     const x = totals(p) || {};
     const dist = byProject[idOf(p._id)] || { allocated: 0, paid: 0 };
+    const profit = num(x.profit);
     return {
       value: num(x.value),
       received: num(x.received),
       balance: num(x.balance),
       expenses: num(x.expenses),
-      profit: num(x.profit),
+      profit,
+      netProfit: profit - dist.allocated,
       allocated: dist.allocated,
       paid: dist.paid,
       pending: dist.allocated - dist.paid,
-      unallocated: num(x.profit) - dist.allocated,
+      unallocated: profit - dist.allocated,
     };
   }
 
@@ -252,7 +264,10 @@ export default function Dashboard() {
     return (
       <div
         key={k.key}
+        role={isClickable ? 'button' : undefined}
+        tabIndex={isClickable ? 0 : undefined}
         onClick={isClickable ? () => openAllDetails(modalType) : undefined}
+        onKeyDown={isClickable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAllDetails(modalType); } } : undefined}
         className={`${card} relative flex flex-col gap-1 overflow-hidden p-4 transition hover:-translate-y-1 hover:shadow-lg hover:shadow-slate-900/10 ${isClickable ? 'cursor-pointer' : ''}`}
       >
         <span className={`absolute inset-y-0 left-0 w-1 ${k.bar}`} />
@@ -285,7 +300,6 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="relative flex flex-wrap items-center gap-3.5">
-          <Logo />
           {hasRole('admin') && (
             <button
               className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[13px] font-semibold text-[#062d4d] transition hover:-translate-y-px hover:shadow-lg"
@@ -347,8 +361,11 @@ export default function Dashboard() {
           <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
             {renewals.map((r, i) => (
               <li
-                key={i}
+                key={`${r.id}-${r.kind}-${i}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => navigate(`/projects/${r.id}`)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/projects/${r.id}`); } }}
                 className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 transition hover:-translate-y-px hover:border-[#08a7bb]"
               >
                 <div className="min-w-0">
@@ -456,7 +473,9 @@ export default function Dashboard() {
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan="15" className="p-7 text-center text-slate-500">No projects found. Click "+ New Project".</td>
+                <td colSpan="15" className="p-7 text-center text-slate-500">
+                  {hasRole('member') ? 'No projects found. Click "+ New" to create one.' : 'No projects found.'}
+                </td>
               </tr>
             )}
           </tbody>
@@ -465,7 +484,12 @@ export default function Dashboard() {
 
       {/* Detail Modal for Payments/Expenses */}
       {detailModal && modalProject && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-8" onClick={() => setDetailModal(null)}>
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-8"
+          onClick={() => setDetailModal(null)}
+        >
           <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <h3 className="text-lg font-semibold text-[#062d4d]">

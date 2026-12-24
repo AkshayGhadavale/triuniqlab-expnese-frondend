@@ -1,40 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, setToken, setUser } from '../api.js';
-
-function Logo() {
-  return (
-    <a
-      className="group inline-flex items-center gap-2.5 rounded-2xl border border-white/25 bg-white/10 py-2 pl-2.5 pr-3.5 text-white no-underline backdrop-blur transition hover:-translate-y-0.5 hover:bg-white/20"
-      href="https://triuniqlabs.com/"
-      target="_blank"
-      rel="noopener"
-      aria-label="Made by TriUniq Labs (opens triuniqlabs.com)"
-    >
-      <svg className="rounded-[10px] bg-white p-[3px]" viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
-        <defs>
-          <linearGradient id="tqg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#08a7bb" />
-            <stop offset="1" stopColor="#7a5cff" />
-          </linearGradient>
-        </defs>
-        <g className="origin-[20px_24px] animate-[spin_14s_linear_infinite] group-hover:[animation-duration:4s] motion-reduce:animate-none">
-          <path d="M20 5 L35 32 H5 Z" fill="none" stroke="url(#tqg)" strokeWidth="2.2" strokeLinejoin="round" />
-          <circle cx="20" cy="5" r="3.6" fill="#08a7bb" />
-          <circle cx="35" cy="32" r="3.6" fill="#7a5cff" />
-          <circle className="animate-pulse motion-reduce:animate-none" cx="5" cy="32" r="3.6" fill="#ffc51c" />
-        </g>
-        <circle cx="20" cy="24" r="2.2" fill="#062d4d" />
-      </svg>
-      <span className="flex flex-col leading-none">
-        <strong className="text-[17px]">
-          Tri<em className="not-italic text-[#ffc51c]">Uniq</em>
-        </strong>
-        <small className="mt-[3px] text-[9px] tracking-[0.35em] opacity-75">LABS</small>
-      </span>
-    </a>
-  );
-}
+import Logo from '../components/Logo.jsx';
 
 const field =
   'w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-[#08a7bb] focus:ring-4 focus:ring-[#08a7bb]/15';
@@ -71,7 +38,7 @@ export default function Login() {
 
       <div className="relative w-full max-w-md">
         <div className="mb-6 flex justify-center">
-          <Logo />
+          <Logo href="https://triuniqlabs.com/" />
         </div>
 
         <form

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, hasRole } from '../api.js';
 import ActivityList from '../components/ActivityList.jsx';
 import Icon from '../components/Icon.jsx';
@@ -37,8 +37,8 @@ function dehydrate(p) {
     value: Number(p.value) || 0,
     domain: { ...p.domain, expiryDate: clean(p.domain.expiryDate) },
     hosting: { ...p.hosting, expiryDate: clean(p.hosting.expiryDate) },
-    payments: p.payments.map(({ _id, ...x }) => ({ ...x, date: clean(x.date), amount: Number(x.amount) || 0 })),
-    expenses: p.expenses.map(({ _id, ...x }) => ({ ...x, date: clean(x.date), amount: Number(x.amount) || 0 })),
+    payments: p.payments.map((x) => ({ ...x, date: clean(x.date), amount: Number(x.amount) || 0 })),
+    expenses: p.expenses.map((x) => ({ ...x, date: clean(x.date), amount: Number(x.amount) || 0 })),
   };
 }
 
@@ -152,11 +152,11 @@ export default function ProjectForm() {
     api.getProject(id).then((d) => setP(hydrate(d))).catch((e) => setError(e.message)).finally(() => setLoading(false));
   }, [id]);
 
-  // Load profit distributions
+  // Load profit distributions (member+ only)
   useEffect(() => {
-    if (!id) return;
+    if (!id || readOnly) return;
     api.listProfitDistributions(id).then((d) => setDistributions(d)).catch(() => setDistributions(null));
-  }, [id, tick]);
+  }, [id, tick, readOnly]);
 
   const set = (key) => (e) => setP((s) => ({ ...s, [key]: e.target.value }));
   const setIn = (group, key) => (e) => setP((s) => ({ ...s, [group]: { ...s[group], [key]: e.target.value } }));
@@ -315,7 +315,7 @@ export default function ProjectForm() {
           {p.payments.length > 0 && <ListHeader bp="md" cols={PAY_COLS} labels={['Date', 'Amount (₹)', 'Mode', 'Reference / note', '']} />}
           <div className="flex flex-col gap-3">
             {p.payments.map((r, i) => (
-              <div key={i} className={`${rowCls} md:items-center ${PAY_COLS}`}>
+              <div key={r._id || i} className={`${rowCls} md:items-center ${PAY_COLS}`}>
                 <Cell bp="md" label="Date">
                   <input className={inputCls} type="date" value={r.date || ''} onChange={(e) => setRow('payments', i, 'date', e.target.value)} />
                 </Cell>
@@ -350,7 +350,7 @@ export default function ProjectForm() {
           {p.expenses.length > 0 && <ListHeader bp="lg" cols={EXP_COLS} labels={['Date', 'Category', 'Description', 'Amount (₹)', 'Paid via / to', '']} />}
           <div className="flex flex-col gap-3">
             {p.expenses.map((r, i) => (
-              <div key={i} className={`${rowCls} lg:items-center ${EXP_COLS}`}>
+              <div key={r._id || i} className={`${rowCls} lg:items-center ${EXP_COLS}`}>
                 <Cell bp="lg" label="Date">
                   <input className={inputCls} type="date" value={r.date || ''} onChange={(e) => setRow('expenses', i, 'date', e.target.value)} />
                 </Cell>
@@ -409,19 +409,22 @@ export default function ProjectForm() {
 
             {distributions.distributions && distributions.distributions.length > 0 ? (
               <div className="space-y-3">
-                {distributions.distributions.map((d) => (
+                {distributions.distributions.map((d) => {
+                  const distStatus =
+                    (d.totalPaid || 0) <= 0 ? 'pending' : (d.totalPaid >= d.totalAllocated ? 'paid' : 'partial');
+                  return (
                   <div key={d._id} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <div className="flex items-center gap-2">
                         <span className="rounded-lg bg-white px-2.5 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">
-                          {d.distributionNumber || `#${d._id.slice(-6)}`}
+                          #{d._id.slice(-6)}
                         </span>
                         <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none ${
-                          d.status === 'paid' ? 'bg-green-100 text-green-700' :
-                          d.status === 'partial' ? 'bg-amber-100 text-amber-700' :
+                          distStatus === 'paid' ? 'bg-green-100 text-green-700' :
+                          distStatus === 'partial' ? 'bg-amber-100 text-amber-700' :
                           'bg-slate-100 text-slate-700'
                         }`}>
-                          {d.status}
+                          {distStatus}
                         </span>
                       </div>
                       <span className="text-xs text-slate-500">{new Date(d.createdAt).toLocaleDateString()}</span>
@@ -452,7 +455,8 @@ export default function ProjectForm() {
                       </details>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-sm text-slate-400">
@@ -466,9 +470,9 @@ export default function ProjectForm() {
                 <p className="mb-3 text-sm text-slate-600">
                   Available: <b className="text-[#08a7bb]">{inr(distributions.profitInfo.availableProfit)}</b>
                 </p>
-                <a href={`/profit-distribution?project=${id}`} className={btnPrimary}>
+                <Link to={`/profit-distribution?project=${id}`} className={btnPrimary}>
                   Open Full Distribution Page
-                </a>
+                </Link>
               </div>
             )}
           </section>
